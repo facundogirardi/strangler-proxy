@@ -2,11 +2,11 @@
 
 [![ci](https://github.com/facundogirardi/strangler-proxy/actions/workflows/ci.yml/badge.svg)](https://github.com/facundogirardi/strangler-proxy/actions/workflows/ci.yml)
 [![Go](https://img.shields.io/badge/Go-1.25+-00ADD8?logo=go&logoColor=white)](go.mod)
-[![Cloud Run](https://img.shields.io/badge/Cloud_Run-demo_en_vivo-4285F4?logo=googlecloud&logoColor=white)](https://strangler-proxy-URL)
+[![Cloud Run](https://img.shields.io/badge/Cloud_Run-demo_en_vivo-4285F4?logo=googlecloud&logoColor=white)](https://strangler-proxy-copognmqpa-uc.a.run.app)
 
 Proxy reverso en Go para **migrar sistemas legacy de forma incremental** con el patrón [Strangler Fig](https://martinfowler.com/bliki/StranglerFigApplication.html): cada ruta pasa de legacy al sistema nuevo en etapas, y cada etapa se decide con datos, no con fe.
 
-**Demo en vivo:** https://strangler-proxy-URL — un core bancario simulado migrando a microservicios. Tocá *Simular 100 pedidos* y mirá cómo el modo shadow encuentra un bug de redondeo de un centavo en el servicio nuevo.
+**Demo en vivo:** https://strangler-proxy-copognmqpa-uc.a.run.app — un core bancario simulado migrando a microservicios. Tocá *Simular 100 pedidos* y mirá cómo el modo shadow encuentra un bug de redondeo de un centavo en el servicio nuevo.
 
 ```
 legacy ──► shadow ──► canary ──► modern

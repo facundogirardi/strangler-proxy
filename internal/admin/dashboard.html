@@ -139,7 +139,7 @@ $('#routes').addEventListener('click', async e => {
 $('#sim').addEventListener('click', async () => {
   $('#sim').disabled = true; $('#simOut').textContent = 'Enviando…';
   try {
-    const r = await fetch('api/simulate?n=100', { method: 'POST' }).then(r => r.json());
+    const r = await fetch('api/simulate?n=100', { method: 'POST', body: '' }).then(r => r.json());
     $('#simOut').textContent = r.error || `${r.ok} ok · ${r.failed} con error`;
   } finally { $('#sim').disabled = false; refresh(); }
 });
