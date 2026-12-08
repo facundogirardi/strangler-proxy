@@ -19,6 +19,8 @@ PROVIDER=github
 DEPLOYER=github-deployer
 RUNTIME="${SERVICE:0:26}-run"
 HERE=$(cd "$(dirname "$0")" && pwd)
+POLICY="$HERE/cleanup-policy.json"
+command -v cygpath >/dev/null && POLICY=$(cygpath -w "$POLICY")  # Git Bash en Windows
 
 gcloud config set project "$PROJECT_ID" >/dev/null
 NUMBER=$(gcloud projects describe "$PROJECT_ID" --format='value(projectNumber)')
@@ -30,9 +32,9 @@ gcloud services enable run.googleapis.com artifactregistry.googleapis.com \
 echo "==> Artifact Registry ($AR_REPO) con limpieza de imágenes viejas"
 gcloud artifacts repositories describe "$AR_REPO" --location "$REGION" >/dev/null 2>&1 ||
   gcloud artifacts repositories create "$AR_REPO" --repository-format docker --location "$REGION" \
-    --description "Imágenes de las apps del portfolio"
+    --description "Imagenes de las apps del portfolio"
 gcloud artifacts repositories set-cleanup-policies "$AR_REPO" --location "$REGION" \
-  --policy "$HERE/cleanup-policy.json" --no-dry-run >/dev/null
+  --policy "$POLICY" --no-dry-run >/dev/null
 
 echo "==> Cuentas de servicio"
 for sa in "$DEPLOYER" "$RUNTIME"; do
