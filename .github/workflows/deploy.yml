@@ -1,0 +1,76 @@
+# Despliega a Cloud Run cada vez que la CI pasa en main (o a mano).
+# Se saltea si el repo todavía no tiene las variables de GCP: ver deploy/setup-gcp.sh.
+name: deploy
+
+on:
+  workflow_run:
+    workflows: [ci]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write # Workload Identity Federation: sin claves de cuenta de servicio
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+env:
+  SERVICE: strangler-proxy
+
+jobs:
+  deploy:
+    if: >-
+      vars.GCP_PROJECT_ID != '' &&
+      (github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success')
+    runs-on: ubuntu-latest
+    environment:
+      name: cloud-run
+      url: ${{ steps.deploy.outputs.url }}
+    env:
+      SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+      IMAGE: ${{ vars.GCP_REGION }}-docker.pkg.dev/${{ vars.GCP_PROJECT_ID }}/${{ vars.GCP_AR_REPO }}/strangler-proxy:${{ github.event.workflow_run.head_sha || github.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.SHA }}
+
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_DEPLOYER_SA }}
+
+      - uses: google-github-actions/setup-gcloud@v2
+
+      - name: Build y push de la imagen
+        run: |
+          gcloud auth configure-docker "${{ vars.GCP_REGION }}-docker.pkg.dev" --quiet
+          docker build --build-arg VERSION="${SHA::7}" -t "$IMAGE" .
+          docker push "$IMAGE"
+
+      # Demo: una sola instancia (las métricas viven en memoria) que escala a cero: costo acotado a la capa gratuita.
+      - name: Deploy a Cloud Run
+        id: deploy
+        run: |
+          gcloud run deploy "$SERVICE" \
+            --project "${{ vars.GCP_PROJECT_ID }}" \
+            --region "${{ vars.GCP_REGION }}" \
+            --image "$IMAGE" \
+            --service-account "${{ vars.GCP_RUNTIME_SA }}" \
+            --allow-unauthenticated \
+            --min-instances 0 --max-instances 1 \
+            --cpu 1 --memory 256Mi --concurrency 80 --timeout 60 \
+            --set-env-vars STRANGLER_DEMO=true \
+            --quiet
+          url=$(gcloud run services describe "$SERVICE" --project "${{ vars.GCP_PROJECT_ID }}" \
+            --region "${{ vars.GCP_REGION }}" --format 'value(status.url)')
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+
+      - name: Smoke test
+        run: |
+          url="${{ steps.deploy.outputs.url }}"
+          curl -fsS --retry 5 --retry-all-errors "$url/_strangler/health"
+          curl -fsS "$url/_strangler/api/state" | grep -q saldos
+          echo "Desplegado en $url" >> "$GITHUB_STEP_SUMMARY"

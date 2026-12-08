@@ -1,0 +1,33 @@
+# Ejemplo de configuración real: core bancario en z/OS expuesto por z/OS Connect
+# y los microservicios nuevos en Cloud Run.
+legacy: https://zosconnect.banco.internal:9443
+modern: https://api-nueva.banco.internal
+default: legacy          # lo que no está en ninguna ruta sigue yendo al legacy
+timeout: 10s
+shadow_timeout: 5s
+max_body: 1048576
+
+routes:
+  - name: saldos
+    prefix: /api/cuentas/
+    methods: [GET]
+    mode: shadow                       # responde el legacy, se compara con el nuevo
+    compare:
+      ignore: [$.consultado, $.trace_id, $.movimientos[*].id_interno]
+      tolerance: 0                     # en importes no se tolera ni un centavo
+
+  - name: clientes
+    prefix: /api/clientes/
+    mode: canary
+    canary_percent: 10
+    sticky_header: X-Cliente-Id        # el mismo cliente siempre va al mismo sistema
+    fallback: true                     # si el nuevo da 5xx en un GET, responde el legacy
+
+  - name: tasas
+    prefix: /api/tasas
+    mode: modern                       # ya migrada
+    fallback: true
+
+  - name: transferencias
+    prefix: /api/transferencias
+    mode: legacy                       # escrituras: las últimas en migrar

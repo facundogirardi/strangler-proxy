@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>strangler-proxy · migración incremental de sistemas legacy</title>
+<style>
+  :root { --bg:#0b0f19; --panel:#111827; --line:#1f2937; --text:#e5e7eb; --muted:#9ca3af; --legacy:#f59e0b; --modern:#22d3ee; --ok:#34d399; --bad:#f87171; }
+  * { box-sizing: border-box; }
+  body { margin:0; font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--text); }
+  main { max-width: 1180px; margin: 0 auto; padding: 32px 20px 60px; }
+  h1 { margin: 0; font-size: 28px; letter-spacing: -.01em; }
+  .sub { color: var(--muted); margin: 6px 0 0; max-width: 820px; }
+  .top { display:flex; justify-content: space-between; align-items: flex-end; gap: 16px; flex-wrap: wrap; }
+  .kpis { display:flex; gap: 12px; margin: 22px 0; flex-wrap: wrap; }
+  .kpi { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 12px 16px; min-width: 150px; }
+  .kpi b { display:block; font-size: 22px; }
+  .kpi span { color: var(--muted); font-size: 13px; }
+  .routes { display:grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 14px; }
+  .card { background: var(--panel); border:1px solid var(--line); border-radius: 14px; padding: 16px; }
+  .card h3 { margin: 0; font-size: 16px; display:flex; justify-content: space-between; align-items:center; gap: 8px; }
+  .prefix { color: var(--muted); font-family: ui-monospace, Consolas, monospace; font-size: 13px; }
+  .mode { font-size: 12px; padding: 2px 10px; border-radius: 999px; border:1px solid var(--line); text-transform: uppercase; letter-spacing: .04em; }
+  .mode.legacy { color: var(--legacy); } .mode.modern { color: var(--modern); } .mode.shadow { color: #c4b5fd; } .mode.canary { color: var(--ok); }
+  .bar { display:flex; height: 10px; border-radius: 6px; overflow: hidden; background: var(--line); margin: 12px 0 6px; }
+  .bar i { display:block; height:100%; }
+  .legend { display:flex; justify-content: space-between; font-size: 13px; color: var(--muted); }
+  .dot { display:inline-block; width:8px; height:8px; border-radius:50%; margin-right:5px; }
+  table { width:100%; border-collapse: collapse; font-size: 13px; margin-top: 10px; }
+  td, th { padding: 4px 6px; text-align: right; border-bottom: 1px solid var(--line); }
+  td:first-child, th:first-child { text-align: left; }
+  th { color: var(--muted); font-weight: 500; }
+  .rec { margin-top: 10px; font-size: 13px; padding: 8px 10px; border-radius: 8px; background: #0f172a; border: 1px solid var(--line); }
+  .ctrl { display:flex; gap: 6px; margin-top: 10px; align-items: center; flex-wrap: wrap; }
+  select, input, button { background: #0f172a; color: var(--text); border:1px solid var(--line); border-radius: 8px; padding: 6px 10px; font: inherit; font-size: 13px; }
+  input[type=number] { width: 70px; }
+  button.primary { background: linear-gradient(90deg, #0891b2, #7c3aed); border: none; font-weight: 600; cursor: pointer; padding: 9px 16px; }
+  button:disabled { opacity: .6; }
+  h2 { margin: 34px 0 10px; font-size: 19px; }
+  .mm { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; margin-bottom: 8px; font-size: 13px; }
+  .mm code { font-family: ui-monospace, Consolas, monospace; }
+  .del { color: var(--legacy); } .add { color: var(--modern); }
+  .muted { color: var(--muted); }
+  a { color: var(--modern); }
+</style>
+</head>
+<body>
+<main>
+  <div class="top">
+    <div>
+      <h1>strangler-proxy</h1>
+      <p class="sub">Migración incremental de un sistema legacy con el patrón <strong>Strangler Fig</strong>. Cada ruta va de <span style="color:var(--legacy)">legacy</span> → <span style="color:#c4b5fd">shadow</span> (se comparan respuestas) → <span style="color:var(--ok)">canary</span> → <span style="color:var(--modern)">modern</span>, guiada por métricas.</p>
+    </div>
+    <div id="demoBox" hidden>
+      <button class="primary" id="sim">Simular 100 pedidos</button>
+      <div class="muted" id="simOut" style="font-size:13px;margin-top:6px"></div>
+    </div>
+  </div>
+
+  <div class="kpis" id="kpis"></div>
+  <div class="routes" id="routes"></div>
+
+  <h2>Últimas diferencias detectadas (shadow)</h2>
+  <div id="mismatches" class="muted">Todavía no hay diferencias.</div>
+
+  <p class="muted" style="margin-top:40px;font-size:13px">
+    Métricas Prometheus en <a href="metrics">/_strangler/metrics</a> · estado en <a href="api/state">/_strangler/api/state</a> ·
+    <a href="https://github.com/facundogirardi/strangler-proxy">código fuente</a> · <span id="ver"></span>
+  </p>
+</main>
+<script>
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+let editing = false;
+
+function card(rt, st) {
+  const L = st?.targets?.legacy || {}, M = st?.targets?.modern || {};
+  const total = (L.requests || 0) + (M.requests || 0);
+  const lp = total ? (L.requests || 0) * 100 / total : 0, mp = total ? 100 - lp : 0;
+  const sh = st?.shadow || {};
+  const compared = (sh.match || 0) + (sh.mismatch || 0) + (sh.error || 0);
+  const rate = st && st.match_rate >= 0 ? st.match_rate.toFixed(1) + '%' : '—';
+  return `<div class="card">
+    <h3><span>${esc(rt.name)} <span class="prefix">${esc((rt.methods || []).join(',') || '*')} ${esc(rt.prefix)}</span></span>
+      <span class="mode ${esc(rt.mode)}">${esc(rt.mode)}${rt.mode === 'canary' ? ' ' + rt.canary_percent + '%' : ''}</span></h3>
+    <div class="bar"><i style="width:${lp}%;background:var(--legacy)"></i><i style="width:${mp}%;background:var(--modern)"></i></div>
+    <div class="legend"><span><span class="dot" style="background:var(--legacy)"></span>legacy ${L.requests || 0}</span><span><span class="dot" style="background:var(--modern)"></span>nuevo ${M.requests || 0}</span></div>
+    <table>
+      <tr><th></th><th>p50</th><th>p95</th><th>errores</th></tr>
+      <tr><td style="color:var(--legacy)">legacy</td><td>${(L.p50_ms || 0).toFixed(0)} ms</td><td>${(L.p95_ms || 0).toFixed(0)} ms</td><td>${L.errors || 0}</td></tr>
+      <tr><td style="color:var(--modern)">nuevo</td><td>${(M.p50_ms || 0).toFixed(0)} ms</td><td>${(M.p95_ms || 0).toFixed(0)} ms</td><td>${M.errors || 0}</td></tr>
+    </table>
+    ${compared ? `<div class="legend" style="margin-top:8px"><span>Comparaciones: ${compared}</span><span>Coincidencia: <b style="color:${st.match_rate >= 99.5 ? 'var(--ok)' : 'var(--bad)'}">${rate}</b></span></div>` : ''}
+    ${st?.fallbacks ? `<div class="legend"><span>Fallbacks a legacy: ${st.fallbacks}</span></div>` : ''}
+    <div class="rec">${esc(rt.recommendation)}</div>
+    <div class="ctrl" data-route="${esc(rt.name)}" ${window.__editable ? '' : 'hidden'}>
+      <select>${['legacy','shadow','canary','modern'].map(m => `<option ${m === rt.mode ? 'selected' : ''}>${m}</option>`).join('')}</select>
+      <input type="number" min="0" max="100" value="${rt.canary_percent}" title="% canary"> %
+      <button>Aplicar</button>
+    </div>
+  </div>`;
+}
+
+function mismatch(ev) {
+  const diffs = (ev.differences || []).slice(0, 6).map(d => `<div><code>${esc(d.path)}</code>: <span class="del">${esc(d.legacy)}</span> → <span class="add">${esc(d.modern)}</span></div>`).join('');
+  return `<div class="mm"><b>${esc(ev.route)}</b> <code>${esc(ev.method)} ${esc(ev.path)}</code> <span class="muted">${new Date(ev.time).toLocaleTimeString()}</span>
+    ${ev.error ? `<div class="del">error del sistema nuevo: ${esc(ev.error)}</div>` : diffs}</div>`;
+}
+
+async function refresh() {
+  if (editing) return;
+  const s = await fetch('api/state', { cache: 'no-store' }).then(r => r.json());
+  window.__editable = s.editable;
+  $('#demoBox').hidden = !s.demo;
+  $('#ver').textContent = 'versión ' + s.version;
+  const by = Object.fromEntries((s.stats.routes || []).map(r => [r.name, r]));
+  let legacy = 0, modern = 0, mism = 0;
+  for (const r of s.stats.routes || []) { legacy += r.targets.legacy?.requests || 0; modern += r.targets.modern?.requests || 0; mism += r.shadow?.mismatch || 0; }
+  const migrated = s.routes.filter(r => r.mode === 'modern').length;
+  $('#kpis').innerHTML = [
+    ['Pedidos', s.stats.total], ['Al legacy', legacy], ['Al nuevo', modern],
+    ['Diferencias', mism], ['Rutas migradas', migrated + ' / ' + s.routes.length], ['Uptime', s.stats.uptime],
+  ].map(([k, v]) => `<div class="kpi"><b>${esc(v)}</b><span>${esc(k)}</span></div>`).join('');
+  $('#routes').innerHTML = s.routes.map(r => card(r, by[r.name])).join('');
+  const rec = s.stats.recent_mismatches || [];
+  $('#mismatches').innerHTML = rec.length ? rec.slice(0, 15).map(mismatch).join('') : 'Todavía no hay diferencias.';
+}
+
+$('#routes').addEventListener('focusin', () => editing = true);
+$('#routes').addEventListener('focusout', () => setTimeout(() => editing = false, 300));
+$('#routes').addEventListener('click', async e => {
+  if (e.target.tagName !== 'BUTTON') return;
+  const c = e.target.closest('.ctrl');
+  const body = { mode: c.querySelector('select').value, canary_percent: +c.querySelector('input').value };
+  const r = await fetch('api/routes/' + encodeURIComponent(c.dataset.route), { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  if (!r.ok) alert((await r.json()).error);
+  editing = false; refresh();
+});
+$('#sim').addEventListener('click', async () => {
+  $('#sim').disabled = true; $('#simOut').textContent = 'Enviando…';
+  try {
+    const r = await fetch('api/simulate?n=100', { method: 'POST' }).then(r => r.json());
+    $('#simOut').textContent = r.error || `${r.ok} ok · ${r.failed} con error`;
+  } finally { $('#sim').disabled = false; refresh(); }
+});
+refresh(); setInterval(refresh, 2000);
+</script>
+</body>
+</html>

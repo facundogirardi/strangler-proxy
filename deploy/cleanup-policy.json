@@ -1,0 +1,12 @@
+[
+  {
+    "name": "conservar-ultimas-3",
+    "action": { "type": "Keep" },
+    "mostRecentVersions": { "keepCount": 3 }
+  },
+  {
+    "name": "borrar-viejas",
+    "action": { "type": "Delete" },
+    "condition": { "tagState": "ANY", "olderThan": "7d" }
+  }
+]

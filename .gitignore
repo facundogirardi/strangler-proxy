@@ -1,0 +1,3 @@
+/strangler-proxy
+*.exe
+.env
