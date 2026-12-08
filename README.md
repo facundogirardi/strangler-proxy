@@ -83,6 +83,40 @@ flowchart LR
 
 Cloud Run `us-central1`, una instancia como máximo (las métricas viven en memoria) y escala a cero. Imagen `distroless`, deploy con GitHub Actions + Workload Identity Federation, sin claves. Setup: [`deploy/setup-gcp.sh`](deploy/setup-gcp.sh).
 
+## Cómo levantarlo
+
+Requisito: [Go](https://go.dev/dl/) 1.25 o superior.
+
+```bash
+git clone https://github.com/facundogirardi/strangler-proxy && cd strangler-proxy
+go run ./cmd/strangler-proxy -demo                          # backends simulados → http://localhost:8080/_strangler/
+go run ./cmd/strangler-proxy -config examples/strangler.yaml # con tus backends
+go test ./...
+```
+
+Con Docker: `docker build -t strangler-proxy . && docker run -p 8080:8080 strangler-proxy -demo`.
+
+## Flujo de trabajo con Git
+
+- `main` es la rama estable: siempre compila y pasa los tests.
+- Cada cambio se hace en una rama corta que sale de `main`, con un prefijo según el tipo: `feat/`, `fix/`, `docs/` o `chore/`.
+- Los commits son chicos y describen qué cambia y por qué (por ejemplo, `fix: redondeo de importes negativos`).
+- Se abre un Pull Request contra `main`. GitHub Actions corre `gofmt`, `go vet`, los tests con `-race` y cobertura, el build de la imagen y una prueba de humo del contenedor. Se mergea solo con el CI en verde.
+
+```bash
+git switch main && git pull
+git switch -c feat/mi-cambio
+# cambios + tests; antes de subir, lo mismo que corre el CI:
+gofmt -l .          # no tiene que listar nada
+go vet ./...
+go test -race ./...
+git add -A && git commit -m "feat: descripción del cambio"
+git push -u origin feat/mi-cambio
+gh pr create --fill
+```
+
+Cuando el CI de `main` termina en verde, el workflow `deploy` construye la imagen y la publica en **Cloud Run** (servicio `strangler-proxy`) sin pasos manuales. También se puede lanzar a mano desde *Actions → deploy → Run workflow*. Para volver atrás, se revierte el commit (`git revert`) y el pipeline despliega la versión anterior.
+
 ## Licencia
 
 MIT
